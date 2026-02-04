@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Kinetic Expressions | AE Concept v06</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;700&display=swap');
+
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: #000;
+            font-family: 'Space Grotesk', sans-serif;
+            touch-action: none;
+            user-select: none;
+        }
+        canvas {
+            display: block;
+        }
+        #ui-overlay {
+            position: absolute;
+            top: 40px;
+            left: 40px;
+            z-index: 10;
+            pointer-events: none;
+            color: #fff;
+        }
+        .ae-label {
+            font-size: 10px;
+            letter-spacing: 0.2em;
+            text-transform: uppercase;
+            opacity: 0.4;
+            margin-bottom: 4px;
+        }
+        .ae-value {
+            font-size: 18px;
+            font-weight: 300;
+            margin-bottom: 24px;
+        }
+        #controls {
+            position: absolute;
+            bottom: 40px;
+            left: 40px;
+            display: flex;
+            gap: 15px;
+            pointer-events: auto;
+            flex-wrap: wrap;
+        }
+        .minimal-btn {
+            background: transparent;
+            color: #fff;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            padding: 8px 16px;
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+        .minimal-btn:hover, .minimal-btn.active {
+            background: #fff;
+            color: #000;
+            border-color: #fff;
+        }
+        /* Inversion Lens Effect */
+        #lens {
+            position: fixed;
+            width: 150px;
+            height: 150px;
+            border: 1px solid rgba(255, 255, 255, 0.5);
+            border-radius: 50%;
+            pointer-events: none;
+            transform: translate(-50%, -50%);
+            mix-blend-mode: difference;
+            background: white;
+            z-index: 100;
+            display: none;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="lens"></div>
+
+    <div id="ui-overlay">
+        <div class="ae-label">Project</div>
+        <div class="ae-value">Kinetic_Expressions_v06</div>
+        
+        <div class="ae-label">Motion_Blur</div>
+        <div class="ae-value">ACTIVE</div>
+        
+        <div class="ae-label">Buffer_Nodes</div>
+        <div class="ae-value" id="object-count">00</div>
+    </div>
+
+    <div id="controls">
+        <button id="flood-btn" class="minimal-btn">Toggle Flood</button>
+        <button id="permission-btn" class="minimal-btn">Gyroscope</button>
+        <button id="clear-btn" class="minimal-btn">Purge Cache</button>
+    </div>
+
+    <script>
+        const { Engine, Render, Runner, Bodies, Composite, Mouse, MouseConstraint, Events, Body } = Matter;
+
+        let engine, render, runner;
+        let ground, ceiling, leftWall, rightWall;
+        let isFlooding = false;
+        let floodInterval;
+        let mousePos = { x: 0, y: 0 };
+
+        const wallThickness = 500;
+        const expressions = ["Ow!", "Ouch", "Ugh", "Aagh", "Whoa", "F*ck", "Sh*t", "D*mn", "Crap"];
+
+        // CONFIGURATION: Adjusted decay settings for longer persistence
+        const DECAY_START = 3600; // Start fading after ~60 seconds (60fps * 60s)
+        const FADE_DURATION = 300; // Take ~5 seconds to fade out completely
+
+        function init() {
+            engine = Engine.create();
+            engine.gravity.y = 1.0;
+            
+            render = Render.create({
+                element: document.body,
+                engine: engine,
+                options: {
+                    width: window.innerWidth,
+                    height: window.innerHeight,
+                    wireframes: false,
+                    background: 'transparent',
+                    pixelRatio: window.devicePixelRatio
+                }
+            });
+
+            createWalls();
+
+            const mouse = Mouse.create(render.canvas);
+            const mouseConstraint = MouseConstraint.create(engine, {
+                mouse: mouse,
+                constraint: {
+                    stiffness: 0.1,
+                    render: { visible: false }
+                }
+            });
+            Composite.add(engine.world, mouseConstraint);
+
+            Render.run(render);
+            runner = Runner.create();
+            Runner.run(runner, engine);
+
+            // Motion Blur and Lifecycle Logic
+            Events.on(render, 'afterRender', () => {
+                const ctx = render.context;
+                const bodies = Composite.allBodies(engine.world).filter(b => !b.isStatic);
+                
+                document.getElementById('object-count').innerText = bodies.length.toString().padStart(2, '0');
+
+                bodies.forEach(body => {
+                    // 1. Lifecycle Decay: Long-term persistence
+                    body.life = (body.life || 0) + 1;
+                    if (body.life > DECAY_START) { 
+                        const opacity = Math.max(0, 1 - (body.life - DECAY_START) / FADE_DURATION);
+                        body.render.opacity = opacity;
+                        if (opacity <= 0) Composite.remove(engine.world, body);
+                    } else {
+                        // Ensure it stays fully visible before decay starts
+                        body.render.opacity = 1.0;
+                    }
+
+                    // 2. Motion Blur Visual Effect
+                    const speed = body.speed;
+                    if (speed > 5) {
+                        ctx.save();
+                        ctx.beginPath();
+                        ctx.globalAlpha = Math.min(0.3, speed / 50);
+                        ctx.translate(body.position.x, body.position.y);
+                        ctx.rotate(body.angle);
+                        ctx.fillStyle = '#fff';
+                        ctx.fillRect(-speed * 2, -10, speed * 4, 20);
+                        ctx.restore();
+                    }
+
+                    // Morph chance
+                    if (Math.random() < 0.002) {
+                        const newWord = expressions[Math.floor(Math.random() * expressions.length)];
+                        updateWordBody(body, newWord);
+                    }
+                });
+            });
+
+            // Initial Burst
+            "DESIGN".split('').forEach((char, i) => {
+                setTimeout(() => spawnWord(char, (window.innerWidth/2 - 150) + (i * 60), 100, 60), i * 150);
+            });
+        }
+
+        function createWalls() {
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+            const t = wallThickness;
+            const wallOptions = { isStatic: true, render: { visible: false }, friction: 0.3 };
+            
+            ground = Bodies.rectangle(w/2, h + t/2, w * 10, t, wallOptions);
+            ceiling = Bodies.rectangle(w/2, -t/2, w * 10, t, wallOptions);
+            leftWall = Bodies.rectangle(-t/2, h/2, t, h * 5, wallOptions);
+            rightWall = Bodies.rectangle(w + t/2, h/2, t, h * 5, wallOptions);
+
+            Composite.add(engine.world, [ground, ceiling, leftWall, rightWall]);
+        }
+
+        function createWordTexture(text, size) {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            
+            ctx.font = `bold ${size * 1.4}px 'Space Grotesk'`;
+            const metrics = ctx.measureText(text.toUpperCase());
+            const textWidth = metrics.width;
+            const textHeight = size * 1.4;
+            
+            const pad = 40;
+            canvas.width = textWidth + pad;
+            canvas.height = textHeight + pad;
+            
+            ctx.fillStyle = '#ffffff';
+            ctx.font = `bold ${size * 1.4}px 'Space Grotesk'`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text.toUpperCase(), canvas.width/2, canvas.height/2);
+
+            return {
+                url: canvas.toDataURL(),
+                width: canvas.width,
+                height: canvas.height,
+                size: size
+            };
+        }
+
+        function spawnWord(word, x, y, customSize = null) {
+            const randomSize = customSize || (15 + Math.pow(Math.random(), 2) * 110);
+            const textureData = createWordTexture(word, randomSize);
+
+            const wordBody = Bodies.rectangle(x, y, textureData.width / 2, textureData.height / 2, {
+                restitution: 0.4,
+                friction: 0.1,
+                render: {
+                    sprite: { 
+                        texture: textureData.url,
+                        xScale: 0.5,
+                        yScale: 0.5
+                    }
+                }
+            });
+            
+            wordBody.currentWord = word;
+            wordBody.baseSize = randomSize;
+            wordBody.life = 0;
+
+            Composite.add(engine.world, wordBody);
+            Body.setAngularVelocity(wordBody, (Math.random() - 0.5) * 0.1);
+        }
+
+        function updateWordBody(body, newWord) {
+            if (body.currentWord === newWord) return;
+            const textureData = createWordTexture(newWord, body.baseSize);
+            const currentWidth = body.bounds.max.x - body.bounds.min.x;
+            const targetWidth = textureData.width / 2;
+            body.render.sprite.texture = textureData.url;
+            body.currentWord = newWord;
+            Body.scale(body, targetWidth / currentWidth, 1);
+        }
+
+        function toggleFlood() {
+            isFlooding = !isFlooding;
+            const btn = document.getElementById('flood-btn');
+            if (isFlooding) {
+                btn.classList.add('active');
+                floodInterval = setInterval(() => {
+                    const x = Math.random() * window.innerWidth;
+                    const word = expressions[Math.floor(Math.random() * expressions.length)];
+                    spawnWord(word, x, -150);
+                }, 200);
+            } else {
+                btn.classList.remove('active');
+                clearInterval(floodInterval);
+            }
+        }
+
+        // Lens Follow
+        document.addEventListener('mousemove', (e) => {
+            const lens = document.getElementById('lens');
+            lens.style.display = 'block';
+            lens.style.left = e.clientX + 'px';
+            lens.style.top = e.clientY + 'px';
+        });
+
+        window.addEventListener('keydown', (e) => {
+            if (e.repeat) return;
+            const x = Math.random() * (window.innerWidth - 200) + 100;
+            const word = expressions[Math.floor(Math.random() * expressions.length)];
+            spawnWord(word, x, -50);
+        });
+
+        document.getElementById('flood-btn').addEventListener('click', toggleFlood);
+        document.getElementById('clear-btn').addEventListener('click', () => {
+            Composite.allBodies(engine.world).forEach(b => !b.isStatic && Composite.remove(engine.world, b));
+        });
+
+        window.addEventListener('resize', () => {
+            render.canvas.width = window.innerWidth;
+            render.canvas.height = window.innerHeight;
+            createWalls();
+        });
+
+        init();
+    </script>
+</body>
+</html>
